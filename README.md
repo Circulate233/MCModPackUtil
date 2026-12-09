@@ -64,7 +64,7 @@ Files under the project-root `debug/common`, `debug/client`, and `debug/server` 
 
 Each GUI run form edits its side-specific `run/client/.mcmpu-sync.toml` or `run/server/.mcmpu-sync.toml` include paths. Pending changes are still handled in an independent Sync window, not in the Settings or run form: process exit writes `.mcmpu/pending-sync-client.json` or `.mcmpu/pending-sync-server.json`, and the window lists added, modified, and deleted files and can filter them by path. Debug-origin files are never synced, and a deletion only becomes pending after it is confirmed in the window.
 
-Local runtime mod, resource-pack, and shader-pack downloads use CurseMaven and remain a development-only path. Generated file names follow `<original sort prefix><slug>-<project_id>-<file_id>.<extension>`, preserving leading sort prefixes such as `!` or `+++`. This acquisition path is not serialized into `server-install.json` and is never used by published server installation.
+Local runtime mod, resource-pack, and shader-pack downloads use CurseMaven and remain a development-only path. Mod file names preserve the complete original name and append `-<project_id>-<file_id>` before the extension, including the original case, version text, punctuation, and sort prefix. Resource packs and shader packs keep their original names because game options refer to them by name. This acquisition path is not serialized into `server-install.json` and is never used by published server installation.
 
 The server zip is immediately usable as an installation directory: files from `overrides/common` are expanded into the archive root first, followed by `overrides/server`, so server-specific files take precedence without an extra `overrides/` directory. `server-install.json` keeps each CurseForge file's original filename under its mod, resource-pack, or shader-pack folder. Each archive contains `server-install.json` and exactly one installer for its selected server platform. After extraction, run that installer.
 
@@ -161,7 +161,7 @@ CurseForge API key 读取优先级：
 
 GUI 的客户端/服务端运行表单可分别编辑 `run/client/.mcmpu-sync.toml` 与 `run/server/.mcmpu-sync.toml` 的同步白名单。待处理变更仍在独立“同步处理”窗口中确认，不放入“设置”页或运行表单：进程退出后写入 `.mcmpu/pending-sync-client.json` 或 `.mcmpu/pending-sync-server.json`，窗口列出新增、修改和删除并可按路径筛选；来自 `debug/` 的文件永不同步，删除项只有在窗口内确认后才会进入待应用状态。
 
-本地运行时 mod、资源包和光影包通过 CurseMaven 获取，该路径仅用于开发。生成文件名规则为 `<原文件名前置排序符><slug>-<project_id>-<file_id>.<extension>`，会保留 `!`、`+++` 等前置排序符；这套获取方式不会写入 `server-install.json`，也不会用于发布服务端安装。
+本地运行时 mod、资源包和光影包通过 CurseMaven 获取，该路径仅用于开发。mod 文件名会完整保留 CurseForge 原文件名（包括大小写、版本文本、标点和排序前缀），并在扩展名前追加 `-<project_id>-<file_id>`。资源包和光影包继续保留原名，因为游戏选项按名称引用它们。这套获取方式不会写入 `server-install.json`，也不会用于发布服务端安装。
 
 服务端 zip 解压后本身就是安装目录：`overrides/common` 先直接展开到压缩包根目录，随后展开 `overrides/server`，因此服务端专用文件覆盖通用文件，产物中没有额外的 `overrides/` 包裹层。`server-install.json` 会在 mods、资源包和光影包目录中保留 CurseForge 提供的原始文件名。每个服务端压缩包只包含一个与目标平台匹配的安装器：Windows x64、Linux x64 或 macOS Apple Silicon；用户解压后直接运行该安装器。
 

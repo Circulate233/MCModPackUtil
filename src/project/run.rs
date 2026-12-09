@@ -2407,25 +2407,27 @@ pub fn curseforge_cdn_artifact_url(file: &CfFile) -> Result<String, RunError> {
 
 /// Name one run file should use inside its `mods/`, `resourcepacks/`, or `shaderpacks/` folder.
 ///
-/// Only mods are renamed to `<sort prefix><slug>-<project id>-<file id>.<ext>`: Forge loads every
+/// Only mods are renamed to `<original name>-<project id>-<file id>.<ext>`: Forge loads every
 /// jar in `mods/` and ignores the name, while the identity makes upgrades replace the old file
-/// and lets the load-order prefix survive.
+/// and the complete uploaded name remains recognizable.
 ///
 /// Resource packs and shader packs are referenced *by name* from the player's game options, so
 /// their original file name is part of the configuration that ships in the built archive.
 /// Renaming them would make the pack list in `options.txt` point at a file that no longer exists.
-pub fn run_file_name(dependency_type: &DependencyType, slug: &str, file: &CfFile) -> String {
+pub fn run_file_name(dependency_type: &DependencyType, _slug: &str, file: &CfFile) -> String {
     if *dependency_type != DependencyType::Mod {
         return file.file_name.clone();
     }
-    let extension = extension_of(&file.file_name);
-    format!(
-        "{}{slug}-{}-{}.{}",
-        sort_prefix(&file.file_name),
-        file.mod_id,
-        file.id,
-        extension
-    )
+    let path = Path::new(&file.file_name);
+    let extension = path.extension().and_then(|ext| ext.to_str());
+    let stem = path
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or(&file.file_name);
+    match extension {
+        Some(extension) => format!("{stem}-{}-{}.{extension}", file.mod_id, file.id),
+        None => format!("{stem}-{}-{}", file.mod_id, file.id),
+    }
 }
 
 fn encode_url_path_segment(value: &str) -> String {
@@ -2465,19 +2467,17 @@ fn gradle_user_home() -> Option<PathBuf> {
         })
 }
 
-/// Parses the generated run filename into the CurseMaven module and artifact name.
+/// Parses the generated run filename into its project ID, file ID, and extension.
 ///
-/// Runtime names are `<sort-prefix><slug>-<project-id>-<file-id>.<extension>`. The sort prefix
-/// is not part of the Gradle artifact name, so candidates are matched both with and without it.
+/// Runtime names end in `-<project-id>-<file-id>.<extension>`; the original uploaded name before
+/// those identifiers is intentionally irrelevant to CurseMaven cache lookup.
 fn gradle_curseforge_coordinates(path: &str) -> Option<(String, String, String)> {
     let file_name = Path::new(path).file_name()?.to_str()?;
-    let file_name =
-        file_name.trim_start_matches(|character: char| !character.is_ascii_alphanumeric());
     let extension = Path::new(file_name).extension()?.to_str()?.to_string();
     let stem = Path::new(file_name).file_stem()?.to_str()?;
     let (prefix, file_id) = stem.rsplit_once('-')?;
-    let (slug, project_id) = prefix.rsplit_once('-')?;
-    if slug.is_empty()
+    let (original_name, project_id) = prefix.rsplit_once('-')?;
+    if original_name.is_empty()
         || project_id.is_empty()
         || file_id.is_empty()
         || !project_id
@@ -2487,11 +2487,7 @@ fn gradle_curseforge_coordinates(path: &str) -> Option<(String, String, String)>
     {
         return None;
     }
-    Some((
-        format!("{slug}-{project_id}"),
-        file_id.to_string(),
-        extension,
-    ))
+    Some((project_id.to_string(), file_id.to_string(), extension))
 }
 
 /// Finds a verified original CurseMaven artifact in Gradle's `files-2.1` cache.
@@ -2500,31 +2496,47 @@ fn gradle_curseforge_coordinates(path: &str) -> Option<(String, String, String)>
 /// candidate equals the requested file, so an unrelated or damaged cache entry is never reused.
 fn find_gradle_cached_run_file_at(file: &RunFile, gradle_home: Option<&Path>) -> Option<PathBuf> {
     let gradle_home = gradle_home?;
-    let (module, file_id, extension) = gradle_curseforge_coordinates(&file.path)?;
-    let expected_name = format!("{module}-{file_id}.{extension}");
+    let (project_id, file_id, extension) = gradle_curseforge_coordinates(&file.path)?;
     let root = gradle_home
         .join("caches")
         .join("modules-2")
         .join("files-2.1")
-        .join("curse.maven")
-        .join(&module)
-        .join(&file_id);
+        .join("curse.maven");
     let mut candidates = Vec::new();
     let entries = fs::read_dir(root).ok()?;
-    for hash_entry in entries.flatten() {
-        let hash_dir = hash_entry.path();
-        if !hash_entry.file_type().ok()?.is_dir() {
+    let module_suffix = format!("-{project_id}");
+    for module_entry in entries.flatten() {
+        let module_dir = module_entry.path();
+        let module_name = module_entry.file_name();
+        let Some(module_name) = module_name.to_str() else {
+            continue;
+        };
+        if !module_entry.file_type().ok()?.is_dir() || !module_name.ends_with(&module_suffix) {
             continue;
         }
-        for artifact_entry in fs::read_dir(hash_dir).ok()?.flatten() {
-            let path = artifact_entry.path();
-            if !artifact_entry.file_type().ok()?.is_file()
-                || path.file_name().and_then(|value| value.to_str()) != Some(expected_name.as_str())
-            {
+        let artifact_root = module_dir.join(&file_id);
+        let Ok(hash_entries) = fs::read_dir(artifact_root) else {
+            continue;
+        };
+        let expected_name = format!("{module_name}-{file_id}.{extension}");
+        for hash_entry in hash_entries.flatten() {
+            let hash_dir = hash_entry.path();
+            if !hash_entry.file_type().ok()?.is_dir() {
                 continue;
             }
-            if is_valid_file(&path, file.size, &file.sha1).ok() == Some(true) {
-                candidates.push(path);
+            for artifact_entry in fs::read_dir(hash_dir).ok()?.flatten() {
+                let path = artifact_entry.path();
+                if !artifact_entry.file_type().ok()?.is_file()
+                    || !path
+                        .file_name()?
+                        .to_str()?
+                        .eq_ignore_ascii_case(&expected_name)
+                {
+                    continue;
+                }
+                if is_valid_file(&path, file.size, &file.sha1).ok() == Some(true) {
+                    candidates.push(path);
+                }
             }
         }
     }
@@ -4509,21 +4521,6 @@ fn find_java_under(root: &Path) -> Option<PathBuf> {
         })
 }
 
-fn extension_of(file_name: &str) -> String {
-    Path::new(file_name)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or("jar")
-        .to_ascii_lowercase()
-}
-
-fn sort_prefix(file_name: &str) -> String {
-    file_name
-        .chars()
-        .take_while(|ch| !ch.is_ascii_alphanumeric())
-        .collect()
-}
-
 fn md5_digest(input: &[u8]) -> [u8; 16] {
     const S: [u32; 64] = [
         7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,
@@ -4675,9 +4672,9 @@ mod gradle_cache_tests {
     #[test]
     fn coordinates_parse_curseforge_run_names_with_sort_prefixes() {
         assert_eq!(
-            gradle_curseforge_coordinates("mods/!red-core-873867-6147102.jar"),
+            gradle_curseforge_coordinates("mods/!Red-Core-MC-1.8-1.12-0.6-873867-6147102.jar"),
             Some((
-                "red-core-873867".to_string(),
+                "873867".to_string(),
                 "6147102".to_string(),
                 "jar".to_string()
             ))
@@ -4685,7 +4682,7 @@ mod gradle_cache_tests {
         assert_eq!(
             gradle_curseforge_coordinates("resourcepacks/+++pack-1005815-8230893.zip"),
             Some((
-                "pack-1005815".to_string(),
+                "1005815".to_string(),
                 "8230893".to_string(),
                 "zip".to_string()
             ))
@@ -4693,7 +4690,7 @@ mod gradle_cache_tests {
         assert_eq!(
             gradle_curseforge_coordinates("shaderpacks/skin-layers-3d-521480-6147102.jar"),
             Some((
-                "skin-layers-3d-521480".to_string(),
+                "521480".to_string(),
                 "6147102".to_string(),
                 "jar".to_string()
             ))

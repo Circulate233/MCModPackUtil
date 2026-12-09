@@ -331,7 +331,7 @@ fn auto_download_source_prefers_bmclapi_for_cn_probe() {
 }
 
 #[test]
-fn curseforge_cdn_url_and_file_name_preserve_sort_prefix() {
+fn curseforge_cdn_url_and_file_name_preserve_original_name() {
     let file = file_with_name(6147102, 873867, "!Red-Core-MC-1.8-1.12-0.6.jar");
 
     assert_eq!(
@@ -340,7 +340,7 @@ fn curseforge_cdn_url_and_file_name_preserve_sort_prefix() {
     );
     assert_eq!(
         run_file_name(&DependencyType::Mod, "red-core", &file),
-        "!red-core-873867-6147102.jar"
+        "!Red-Core-MC-1.8-1.12-0.6-873867-6147102.jar"
     );
 }
 
@@ -409,11 +409,11 @@ fn run_file_name_preserves_resource_and_shader_pack_names() {
         "ComplementaryReimagined_r5.3.zip"
     );
 
-    // A mod keeps the identity-based name that makes upgrades replace the previous jar.
-    let module = file_with_name(873867, 6147102, "Red-Core.jar");
+    // A mod retains its complete uploaded name and adds project/file identity before the extension.
+    let module = file_with_name(873867, 6147102, "Red-Core-MC-1.8-1.12-0.6.jar");
     assert_eq!(
         run_file_name(&DependencyType::Mod, "red-core", &module),
-        "red-core-6147102-873867.jar"
+        "Red-Core-MC-1.8-1.12-0.6-6147102-873867.jar"
     );
 }
 
@@ -423,7 +423,7 @@ fn run_file_name_keeps_plus_prefix() {
 
     assert_eq!(
         run_file_name(&DependencyType::Mod, "load-first", &file),
-        "+++load-first-10-20.jar"
+        "+++LoadFirst-10-20.jar"
     );
 }
 
